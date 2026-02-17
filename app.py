@@ -660,7 +660,6 @@ def top10_sku_by_type_chart(df, item_col, golden_col, dispatch_col, value_col, s
         return
 
     tmp2 = tmp.rename(columns={"__sku__": "SKU", "__dispatch__": "DispatchTmp", "__value__": "ValueTmp"})
-    st.write("DEBUG columns:", list(tmp2.columns))
     top10_stacked_chart(tmp2, "SKU", "ValueTmp", "DispatchTmp", title)
     
 
