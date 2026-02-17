@@ -31,12 +31,87 @@ DATA_TAB = "Sheet1"
 ACCESS_TAB = "Sheet2"
 
 REFRESH_MS = 300000  # 5 min
-REDIRECT_URI = "http://localhost:8501"
+
 
 STATE_MAX_AGE = 10 * 60             # 10 minutes (OAuth state)
 LOGIN_TTL_SECONDS = 7 * 24 * 3600   # 7 days
 
 COOKIE_NAME = "tppl_auth"
+
+# ============================
+# ENV / SECRETS LOADER (Local + Streamlit Cloud)
+# ============================
+import os
+
+def get_redirect_uri() -> str:
+    """
+    Local run: http://localhost:8501
+    Cloud run: Streamlit Cloud ka public URL (secrets me set hoga)
+    """
+    try:
+        v = st.secrets.get("REDIRECT_URI", None)
+        if v:
+            return str(v).strip()
+    except Exception:
+        pass
+    return "http://localhost:8501"
+
+REDIRECT_URI = get_redirect_uri()
+
+def load_service_account_creds():
+    """
+    Priority:
+      1) Streamlit Cloud secrets (SERVICE_ACCOUNT_JSON as dict)
+      2) Local file: service_account.json
+    """
+    scope = [
+        "https://www.googleapis.com/auth/spreadsheets.readonly",
+        "https://www.googleapis.com/auth/drive.readonly",
+    ]
+
+    # 1) cloud secrets
+    try:
+        sa = st.secrets.get("SERVICE_ACCOUNT_JSON", None)
+        if sa:
+            return Credentials.from_service_account_info(dict(sa), scopes=scope)
+    except Exception:
+        pass
+
+    # 2) local file
+    return Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=scope)
+
+
+def load_oauth_client_cfg() -> dict:
+    """
+    Priority:
+      1) Streamlit Cloud secrets (OAUTH_CLIENT as dict)
+      2) Local file: oauth_client.json
+    """
+    # 1) cloud secrets
+    try:
+        oc = st.secrets.get("OAUTH_CLIENT", None)
+        if oc:
+            web = dict(oc).get("web", dict(oc))
+            return {
+                "client_id": web["client_id"],
+                "client_secret": web["client_secret"],
+                "auth_uri": web.get("auth_uri", "https://accounts.google.com/o/oauth2/v2/auth"),
+                "token_uri": web.get("token_uri", "https://oauth2.googleapis.com/token"),
+            }
+    except Exception:
+        pass
+
+    # 2) local file
+    with open(OAUTH_CLIENT_FILE, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    web = data.get("web", data)
+    return {
+        "client_id": web["client_id"],
+        "client_secret": web["client_secret"],
+        "auth_uri": web.get("auth_uri", "https://accounts.google.com/o/oauth2/v2/auth"),
+        "token_uri": web.get("token_uri", "https://oauth2.googleapis.com/token"),
+    }
+
 
 
 # ============================
@@ -194,31 +269,21 @@ def verify_signed_state(state: str, max_age_sec: int = STATE_MAX_AGE) -> bool:
 # ============================
 @st.cache_resource
 def get_gs_client():
-    scope = [
-        "https://www.googleapis.com/auth/spreadsheets.readonly",
-        "https://www.googleapis.com/auth/drive.readonly",
-    ]
-    creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=scope)
+    creds = load_service_account_creds()
     return gspread.authorize(creds)
+
 
 
 @st.cache_resource
 def load_oauth_client():
-    with open(OAUTH_CLIENT_FILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    web = data.get("web", data)
-    return {
-        "client_id": web["client_id"],
-        "client_secret": web["client_secret"],
-        "auth_uri": web.get("auth_uri", "https://accounts.google.com/o/oauth2/v2/auth"),
-        "token_uri": web.get("token_uri", "https://oauth2.googleapis.com/token"),
-    }
+    return load_oauth_client_cfg()
+
 
 
 def build_google_auth_url(client_id: str, state: str) -> str:
     params = {
         "client_id": client_id,
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": get_redirect_uri(),
         "response_type": "code",
         "scope": "openid email profile",
         "access_type": "online",
@@ -233,7 +298,7 @@ def exchange_code_for_tokens(code: str, client_id: str, client_secret: str, toke
         "code": code,
         "client_id": client_id,
         "client_secret": client_secret,
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": get_redirect_uri(),
         "grant_type": "authorization_code",
     }
     resp = requests.post(
