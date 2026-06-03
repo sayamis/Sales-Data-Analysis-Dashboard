@@ -1,3 +1,4 @@
+from __future__ import annotations
 import json
 import secrets
 import hashlib
@@ -457,7 +458,7 @@ def fetch_df_smart():
 
     data_rows = values[header_row_idx + 1:]
     out = []
-    max_needed = max(col_idx.values())
+    max_needed = max(v for v in col_idx.values() if v is not None)
 
     for r in data_rows:
         if not any(str(x).strip() for x in r):
@@ -465,17 +466,20 @@ def fetch_df_smart():
         if len(r) <= max_needed:
             r = r + [""] * (max_needed + 1 - len(r))
 
-        out.append({
-            "Customer/Vendor Name": r[col_idx["Customer/Vendor Name"]],
-            "Item No.": r[col_idx["Item No."]],
-            "Total": r[col_idx["Total"]],
-            "State": r[col_idx["State"]],
-            "Dispatch": r[col_idx["Dispatch"]],
-            "Golden SKU": r[col_idx["Golden SKU"]],
-            "Throughput Value": r[col_idx["Throughput Value"]],
-            "Quantity": r[col_idx["Quantity"]],
-            "Date": r[col_idx["Date"]],
+        def _get(key):
+            idx = col_idx[key]
+            return r[idx] if idx is not None else ""
 
+        out.append({
+            "Customer/Vendor Name": _get("Customer/Vendor Name"),
+            "Item No.": _get("Item No."),
+            "Total": _get("Total"),
+            "State": _get("State"),
+            "Dispatch": _get("Dispatch"),
+            "Golden SKU": _get("Golden SKU"),
+            "Throughput Value": _get("Throughput Value"),
+            "Quantity": _get("Quantity"),
+            "Date": _get("Date"),
         })
 
     return pd.DataFrame(out)
@@ -1032,6 +1036,7 @@ if code and st.session_state.user_email is None:
                     qp_clear(keys=["code", "state", "scope", "authuser", "prompt"])
                 else:
                     st.session_state.user_email = email
+                    st.session_state.pop("_oauth_url", None)
                     cookies[COOKIE_NAME] = make_signed_login_token(email)
                     cookies.save()
 
@@ -1062,9 +1067,10 @@ with st.sidebar:
         st.info("Please sign in with Google.")
         if st.button("Sign in with Google"):
             signed_state = make_signed_state()
-            url = build_google_auth_url(oauth["client_id"], signed_state)
-            st.link_button("➡️ Continue with Google", url)
-            st.stop()
+            st.session_state["_oauth_url"] = build_google_auth_url(oauth["client_id"], signed_state)
+
+        if st.session_state.get("_oauth_url"):
+            st.link_button("➡️ Continue with Google", st.session_state["_oauth_url"])
 
     st.divider()
     st.subheader("Refresh")
@@ -1227,21 +1233,9 @@ sel_states = st.session_state.f_states
 sel_customers = st.session_state.f_customers
 sel_skus = st.session_state.f_skus
 
-
-
-
-
-
 # Apply filters
 df_f = df_view.copy()
 
-# Apply filters
-df_f = df_view.copy()
-
-date_range = st.session_state.f_date
-sel_states = st.session_state.f_states
-sel_customers = st.session_state.f_customers
-sel_skus = st.session_state.f_skus
 
 # Date filter
 if isinstance(date_range, tuple) and len(date_range) == 2 and date_range[0] and date_range[1]:
